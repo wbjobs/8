@@ -154,28 +154,54 @@ app.post('/product', upload.single('image'), (req, res)=>{
 })
 
 
-app.put('/product/:id',  upload.single('image'), (req, res)=>{    
+app.put('/product/:id',  upload.single('image'), (req, res)=>{
 
     let name = req.body.name;
     let price = req.body.price;
-    let image = req.body.image;
     let description = req.body.description;
     let id = req.params.id;
 
-    dbclient.query(
-        `UPDATE products
-         SET name = '${name}', price = ${price}, 
-         image_path = '${image}', description = '${description}'
-         WHERE id = ${id}`,
-        (err, result)=>{
-            
-            if(!err){
-                console.log("success!");
-                res.status(200).send(result.rows);
-            } else {
-                console.log(err);
+    if (req.file) {
+        // 上传了新图片：先查旧图片路径以便删除旧文件
+        dbclient.query(`SELECT image_path FROM products WHERE id = ${id}`, (err, result) => {
+            if (!err && result.rows.length > 0) {
+                const oldImage = result.rows[0].image_path;
+                if (oldImage) {
+                    fs.unlink('images/' + oldImage, (unlinkErr) => {
+                        if (unlinkErr) console.log('Failed to delete old image:', unlinkErr);
+                    });
+                }
             }
+            dbclient.query(
+                `UPDATE products
+                 SET name = '${name}', price = ${price},
+                 image_path = '${req.file.filename}', description = '${description}'
+                 WHERE id = ${id}`,
+                (err, result) => {
+                    if (!err) {
+                        console.log("success!");
+                        res.status(200).send(result.rows);
+                    } else {
+                        console.log(err);
+                    }
+                });
         });
+    } else {
+        // 没有上传新图片：不更新 image_path
+        dbclient.query(
+            `UPDATE products
+             SET name = '${name}', price = ${price},
+             description = '${description}'
+             WHERE id = ${id}`,
+            (err, result) => {
+                if (!err) {
+                    console.log("success!");
+                    res.status(200).send(result.rows);
+                } else {
+                    console.log(err);
+                }
+            });
+    }
     dbclient.end;
 })
 
@@ -183,13 +209,24 @@ app.put('/product/:id',  upload.single('image'), (req, res)=>{
 
 app.delete('/product/:id', requireLogin, (req, res)=>{
     let id = req.params.id;
-    dbclient.query(`DELETE from PRODUCTS where id = ${id}`, (err, result)=>{
-        if(!err){
-            console.log("deletion success!");
-            res.send(result.rows);
-        } else {
-            console.log(err);
+    // 先查图片路径，删除文件后再删数据库记录
+    dbclient.query(`SELECT image_path FROM products WHERE id = ${id}`, (err, result) => {
+        if (!err && result.rows.length > 0) {
+            const imagePath = result.rows[0].image_path;
+            if (imagePath) {
+                fs.unlink('images/' + imagePath, (unlinkErr) => {
+                    if (unlinkErr) console.log('Failed to delete image:', unlinkErr);
+                });
+            }
         }
+        dbclient.query(`DELETE from PRODUCTS where id = ${id}`, (err, result) => {
+            if (!err) {
+                console.log("deletion success!");
+                res.send(result.rows);
+            } else {
+                console.log(err);
+            }
+        });
     });
     dbclient.end;
 })
