@@ -113,6 +113,7 @@ const requireLogin = (req, res, next) => {
 })
 
 app.get('/product/:id', (req, res)=>{
+    var imageBaseUrl = req.protocol + "://" + req.headers.host + "/images/";
     dbclient.query(`SELECT
         name
         , description
@@ -154,28 +155,61 @@ app.post('/product', upload.single('image'), (req, res)=>{
 })
 
 
-app.put('/product/:id',  upload.single('image'), (req, res)=>{    
+app.put('/product/:id',  upload.single('image'), (req, res)=>{
 
     let name = req.body.name;
     let price = req.body.price;
-    let image = req.body.image;
     let description = req.body.description;
     let id = req.params.id;
 
-    dbclient.query(
-        `UPDATE products
-         SET name = '${name}', price = ${price}, 
-         image_path = '${image}', description = '${description}'
-         WHERE id = ${id}`,
-        (err, result)=>{
-            
-            if(!err){
-                console.log("success!");
-                res.status(200).send(result.rows);
-            } else {
+    if (req.file) {
+        // New image uploaded — fetch old image_path to delete it, then update
+        dbclient.query(`SELECT image_path FROM products WHERE id = ${id}`, (err, result) => {
+            if (err) {
                 console.log(err);
+                return res.status(500).send('Error fetching old image path');
             }
+
+            let oldImagePath = result.rows.length > 0 ? result.rows[0].image_path : null;
+            let newImagePath = req.file.filename;
+
+            dbclient.query(
+                `UPDATE products
+                 SET name = '${name}', price = ${price},
+                 image_path = '${newImagePath}', description = '${description}'
+                 WHERE id = ${id}`,
+                (err, result)=>{
+                    if(!err){
+                        // Delete old image file from disk
+                        if (oldImagePath) {
+                            let oldFilePath = 'images/' + oldImagePath;
+                            fs.unlink(oldFilePath, (unlinkErr) => {
+                                if (unlinkErr) console.log('Failed to delete old image:', unlinkErr);
+                            });
+                        }
+                        console.log("success!");
+                        res.status(200).send(result.rows);
+                    } else {
+                        console.log(err);
+                    }
+                });
         });
+    } else {
+        // No new image — don't touch image_path
+        dbclient.query(
+            `UPDATE products
+             SET name = '${name}', price = ${price},
+             description = '${description}'
+             WHERE id = ${id}`,
+            (err, result)=>{
+                if(!err){
+                    console.log("success!");
+                    res.status(200).send(result.rows);
+                } else {
+                    console.log(err);
+                }
+            });
+    }
     dbclient.end;
 })
 
@@ -183,13 +217,31 @@ app.put('/product/:id',  upload.single('image'), (req, res)=>{
 
 app.delete('/product/:id', requireLogin, (req, res)=>{
     let id = req.params.id;
-    dbclient.query(`DELETE from PRODUCTS where id = ${id}`, (err, result)=>{
-        if(!err){
-            console.log("deletion success!");
-            res.send(result.rows);
-        } else {
+
+    // Fetch image_path first so we can delete the file from disk
+    dbclient.query(`SELECT image_path FROM products WHERE id = ${id}`, (err, result) => {
+        if (err) {
             console.log(err);
+            return res.status(500).send('Error fetching product');
         }
+
+        let imagePath = result.rows.length > 0 ? result.rows[0].image_path : null;
+
+        dbclient.query(`DELETE from PRODUCTS where id = ${id}`, (err, result)=>{
+            if(!err){
+                // Delete image file from disk
+                if (imagePath) {
+                    let filePath = 'images/' + imagePath;
+                    fs.unlink(filePath, (unlinkErr) => {
+                        if (unlinkErr) console.log('Failed to delete image:', unlinkErr);
+                    });
+                }
+                console.log("deletion success!");
+                res.send(result.rows);
+            } else {
+                console.log(err);
+            }
+        });
     });
     dbclient.end;
 })
